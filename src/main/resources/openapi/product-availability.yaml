@@ -1,0 +1,225 @@
+openapi: 3.0.3
+info:
+  title: Store Product Availability API
+  version: 1.0.0
+  description: API to check product availability by store.
+tags:
+  - name: ProductAvailability
+    description: Product availability operations.
+paths:
+  /v1/stores/{storeId}/product-availabilities/search:
+    post:
+      tags:
+        - ProductAvailability
+      summary: Check product availability by store
+      description: |
+        Returns availability information for one or more products in a specific store.
+
+        **Business & Deduplication Rules:**
+        * `maxItems: 100` restriction applies strictly to the **raw input array** in the request body before any processing.
+        * Duplicated `productIds` in the request are safely ignored (deduplicated). Each product appears only once in the final response.
+        * Response items preserve the exact order of the first occurrence of each unique `productId` in the request.
+
+        **Functional Error Handling:**
+        * If a specific product is not found, disabled, or not sellable, the endpoint **will not** return an HTTP 404. Instead, it returns an HTTP 200 with a functional item containing `status: UNAVAILABLE` and the corresponding `reason`.
+      operationId: checkProductAvailabilities
+      parameters:
+        - name: storeId
+          in: path
+          required: true
+          description: Unique store identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 20
+          example: MAD001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckProductAvailabilityRequest'
+      responses:
+        '200':
+          description: Product availability successfully checked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckProductAvailabilityResponse'
+              examples:
+                successfulAvailabilityCheck:
+                  value:
+                    storeId: MAD001
+                    items:
+                      - productId: PROD-12345
+                        status: AVAILABLE
+                        maxPurchasableQuantity: 15
+                      - productId: PROD-67890
+                        status: LIMITED
+                        maxPurchasableQuantity: 2
+                        reason: LOW_STOCK
+                      - productId: PROD-99999
+                        status: UNAVAILABLE
+                        maxPurchasableQuantity: 0
+                        reason: PRODUCT_DISABLED
+        '400':
+          description: Invalid request parameters or body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidRequest:
+                  value:
+                    code: INVALID_REQUEST
+                    message: Request validation failed.
+                    timestamp: '2026-06-02T16:00:00Z'
+                    details:
+                      - field: productIds
+                        issue: size must be between 1 and 100
+        '404':
+          description: Store not found. HTTP 404 is only triggered if the requested storeId does not exist in the system.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    CheckProductAvailabilityRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - productIds
+      properties:
+        productIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: |
+            List of product identifiers to check. Maximum 100 elements allowed *prior* to deduplication.
+            Duplicated productIds are ignored. Response items preserve the order of the first occurrence of each productId.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 30
+          example: ["PROD-12345", "PROD-67890"]
+
+    CheckProductAvailabilityResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - storeId
+        - items
+      properties:
+        storeId:
+          type: string
+          example: MAD001
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ProductAvailabilityItem'
+
+    ProductAvailabilityItem:
+      type: object
+      additionalProperties: false
+      required:
+        - productId
+        - status
+        - maxPurchasableQuantity
+      properties:
+        productId:
+          type: string
+          example: PROD-12345
+        status:
+          $ref: '#/components/schemas/AvailabilityStatus'
+        maxPurchasableQuantity:
+          type: integer
+          format: int32
+          minimum: 0
+          description: |
+            Maximum quantity allowed for purchase.
+            * When status is `UNAVAILABLE` or `UNKNOWN`, this value **must be set to 0**.
+          example: 15
+        reason:
+          allOf:
+            - $ref: '#/components/schemas/AvailabilityReason'
+          description: |
+            Product availability result context.
+            * Must be **present** when status is `LIMITED`, `UNAVAILABLE`, or `UNKNOWN`.
+            * Must be **omitted** when status is `AVAILABLE`.
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+        - timestamp
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          example: Request validation failed.
+        timestamp:
+          type: string
+          format: date-time
+          example: '2026-06-02T16:00:00Z'
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - field
+        - issue
+      properties:
+        field:
+          type: string
+          example: productIds
+        issue:
+          type: string
+          example: size must be between 1 and 100
+
+    AvailabilityStatus:
+      type: string
+      enum:
+        - AVAILABLE
+        - LIMITED
+        - UNAVAILABLE
+        - UNKNOWN
+
+    AvailabilityReason:
+      type: string
+      description: |
+        - PRODUCT_DISABLED: producto existe pero no esta vendible.
+        - STORE_NOT_SUPPORTED: tienda existente, pero producto/canal no soportado.
+        - LOGISTIC_INCIDENT: incidencia temporal logistica.
+        - INSUFFICIENT_DATA: no hay datos fiables para calcular disponibilidad.
+        - LOW_STOCK: stock bajo pero comprable parcialmente.
+      enum:
+        - PRODUCT_DISABLED
+        - STORE_NOT_SUPPORTED
+        - LOGISTIC_INCIDENT
+        - INSUFFICIENT_DATA
+        - LOW_STOCK
+        - OUT_OF_STOCK
+
+    ErrorCode:
+      type: string
+      enum:
+        - INVALID_REQUEST
+        - STORE_NOT_FOUND
+        - INTERNAL_ERROR
